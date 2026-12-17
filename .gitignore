@@ -1,0 +1,5 @@
+*.o
+*.exe
+*.out
+sed_simplified
+test1.txt
