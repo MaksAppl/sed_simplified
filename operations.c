@@ -27,34 +27,31 @@ static int ensure_capacity(char **buf, size_t *cap, size_t need) {
 char *replace_all(const char *source, regex_t *regex, const char *replacement) {
     size_t cap = strlen(source) + strlen(replacement) + 64;
     char *result = malloc(cap);
-    if (!result) {
-        return NULL;
-    }
+    if (!result) return NULL;
     size_t out_len = 0;
     result[0] = '\0';
 
     const char *cursor = source;
     regmatch_t match;
+    int eflags = 0;   // первый вызов — без флагов
 
-    while (*cursor != '\0' && regexec(regex, cursor, 1, &match, 0) == 0) {
+    while (*cursor != '\0' && regexec(regex, cursor, 1, &match, eflags) == 0) {
         size_t prefix_len = (size_t)match.rm_so;
         size_t match_len = (size_t)(match.rm_eo - match.rm_so);
         size_t rep_len = strlen(replacement);
 
         // 1. Копируем текст до совпадения
         if (ensure_capacity(&result, &cap, out_len + prefix_len + 1) != 0) {
-            free(result);
-            return NULL;
+            free(result); return NULL;
         }
         if (prefix_len > 0) {
             memcpy(result + out_len, cursor, prefix_len);
             out_len += prefix_len;
         }
 
-        // 2. Копируем текст замены
+        // 2. Копируем замену
         if (ensure_capacity(&result, &cap, out_len + rep_len + 1) != 0) {
-            free(result);
-            return NULL;
+            free(result); return NULL;
         }
         if (rep_len > 0) {
             memcpy(result + out_len, replacement, rep_len);
@@ -66,27 +63,28 @@ char *replace_all(const char *source, regex_t *regex, const char *replacement) {
             // Пустое совпадение: копируем следующий байт и переходим за него
             if (cursor[prefix_len] != '\0') {
                 if (ensure_capacity(&result, &cap, out_len + 2) != 0) {
-                    free(result);
-                    return NULL;
+                    free(result); return NULL;
                 }
                 result[out_len++] = cursor[prefix_len];
                 cursor += prefix_len + 1;
             } else {
                 // Достигли конца строки после пустого совпадения
+                // (например, $ заменился — дальше идти некуда)
                 cursor += prefix_len;
                 break;
             }
         } else {
-            // Непустое совпадение: перепрыгиваем его целиком
             cursor += (size_t)match.rm_eo;
         }
+
+        // После первого шага начало cursor — уже не начало строки
+        eflags = REG_NOTBOL;
     }
 
-    // 4. Копируем остаток строки
+    // 4. Копируем остаток
     size_t rest_len = strlen(cursor);
     if (ensure_capacity(&result, &cap, out_len + rest_len + 1) != 0) {
-        free(result);
-        return NULL;
+        free(result); return NULL;
     }
     if (rest_len > 0) {
         memcpy(result + out_len, cursor, rest_len);
@@ -116,7 +114,7 @@ int process_sed_command(const char *filename, const char *command) {
         size_t len = strlen(command);
         if (len >= 3 && command[len - 1] == 'd') {
             type = 'd';
-            size_t pat_len = len - 2;
+            size_t pat_len = len - 3;
             if (pat_len >= sizeof(pattern_str)) {
                 fprintf(stderr, "Pattern too long\n");
                 return 1;
